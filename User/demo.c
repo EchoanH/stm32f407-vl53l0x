@@ -20,11 +20,11 @@
 
 #include "demo.h"
 #include "./BSP/ATK_MS53L0/atk_ms53l0.h"
-#include "./BSP/LED/led.h"
+#include "uc-os2_demo.h"
 #include "./SYSTEM/usart/usart.h"
 #include "./SYSTEM/delay/delay.h"
 
-#include "./BSP/BEEP/beep.h"
+#include "os.h"
 #include "./BSP/LCD/lcd.h"
 #include "range_filter.h"
 #include <stdio.h>
@@ -58,23 +58,11 @@ static int start_sensor(void)
     return VL53L0X_StartMeasurement(dev);
 }
 
-static void present(RangeReading r, char *state)
+void present(RangeReading r, char *state)
 {
-    static uint32_t last_flash;
-    static uint8_t active;
-    uint32_t now = HAL_GetTick();
     uint16_t color = r.alarm ? RED : (r.valid ? BLACK : BLUE);
     char value[20] = "  --.- cm";
 
-    BEEP(r.alarm);
-    if (!r.alarm) LED0(1);
-    else if (!active || now - last_flash >= 200U)
-    {
-        if (!active) LED0(0);
-        else LED0_TOGGLE();
-        last_flash = now;
-    }
-    active = r.alarm;
     if (r.mm)
         sprintf(value, "%4u.%u cm", r.mm / 10U, r.mm % 10U);
     lcd_show_string(x, y, 216, 32, 32, value, color);
@@ -86,7 +74,7 @@ static void process_sample(uint8_t status, uint16_t raw)
     RangeReading r = range_update(status, raw);
     char *state = r.valid ? (r.alarm ? "TOO CLOSE    " : "NORMAL       ") :
                             (r.mm ? "HOLD         " : "INVALID RANGE");
-    present(r, state);
+    publish_range(r, state);
     printf("RangeStatus=%u raw=%u mm filtered=%u mm valid=%u alarm=%u\r\n",
            (unsigned)status, (unsigned)raw, (unsigned)r.mm, (unsigned)r.valid, (unsigned)r.alarm);
 }
@@ -102,7 +90,7 @@ static void run_continuous(void)
         if (!ready)
         {
             if (HAL_GetTick() - started >= 500U) return;
-            delay_ms(1);
+            OSTimeDly(1);
             continue;
         }
         if (VL53L0X_GetRangingMeasurementData(&demo_dev, &data) ||
@@ -112,12 +100,9 @@ static void run_continuous(void)
     }
 }
 
-void demo_run(void)
+void display_init(void)
 {
-    RangeReading empty = {0};
     char limit[32];
-    int err;
-    beep_init();
     x = (lcddev.width - 216U) / 2U;
     y = lcddev.height / 3U;
     lcd_clear(WHITE);
@@ -126,15 +111,22 @@ void demo_run(void)
     sprintf(limit, "ON < %u.%u  OFF >= %u.%u cm", LIMIT_MM / 10U, LIMIT_MM % 10U,
             ALARM_RELEASE_MM / 10U, ALARM_RELEASE_MM % 10U);
     lcd_show_string(x, y + 104U, 216, 16, 16, limit, BLACK);
+}
+
+void control_task(void *arg)
+{
+    RangeReading empty = {0};
+    int err;
+    (void)arg;
     printf("Continuous ranging %lu us\r\n", (unsigned long)DEMO_BUDGET_TIME);
     while (1)
     {
         range_reset();
-        present(empty, "SAMPLING     ");
+        publish_range(empty, "SAMPLING     ");
         err = start_sensor();
         if (!err) run_continuous();
-        present(empty, err ? "CHECK I2C    " : "READ ERROR   ");
+        publish_range(empty, err ? "CHECK I2C    " : "READ ERROR   ");
         printf("Sensor restart, init=%d\r\n", err);
-        delay_ms(500);
+        OSTimeDly(OS_TICKS_PER_SEC / 2U);
     }
 }

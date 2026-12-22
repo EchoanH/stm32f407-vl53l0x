@@ -2,8 +2,8 @@
 #define RANGE_FILTER_H
 #include <stdint.h>
 
-#define LIMIT_MM 50U
-#define ALARM_RELEASE_MM 55U
+#define LIMIT_MM 40U
+#define ALARM_RELEASE_MM 45U
 
 typedef struct {
     uint16_t mm;  /* Zero means no displayable distance. */

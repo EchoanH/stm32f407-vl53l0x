@@ -73,7 +73,7 @@ __Vectors       DCD     __initial_sp               ; Top of Stack
                 DCD     SVC_Handler                ; SVCall Handler
                 DCD     DebugMon_Handler           ; Debug Monitor Handler
                 DCD     0                          ; Reserved
-                DCD     PendSV_Handler             ; PendSV Handler
+                DCD     OS_CPU_PendSVHandler             ; PendSV Handler
                 DCD     SysTick_Handler            ; SysTick Handler
 
                 ; External Interrupts
@@ -217,8 +217,8 @@ DebugMon_Handler\
                 EXPORT  DebugMon_Handler           [WEAK]
                 B       .
                 ENDP
-PendSV_Handler  PROC
-                EXPORT  PendSV_Handler             [WEAK]
+OS_CPU_PendSVHandler  PROC
+                EXPORT  OS_CPU_PendSVHandler             [WEAK]
                 B       .
                 ENDP
 SysTick_Handler PROC

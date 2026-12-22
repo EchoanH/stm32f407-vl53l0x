@@ -21,6 +21,9 @@
 #ifndef __DEMO_H
 #define __DEMO_H
 
-void demo_run(void);
+#include "range_filter.h"
+void control_task(void *arg);
+void display_init(void);
+void present(RangeReading r, char *state);
 
 #endif

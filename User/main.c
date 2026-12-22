@@ -23,7 +23,8 @@
 #include "./SYSTEM/usart/usart.h"
 #include "./BSP/LED/led.h"
 #include "./BSP/LCD/lcd.h"
-#include "demo.h"
+#include "uc-os2_demo.h"
+#include "./BSP/BEEP/beep.h"
 
 int main(void)
 {
@@ -33,5 +34,6 @@ int main(void)
     usart_init(115200);                 /* 串口初始化为115200 */
     led_init();                         /* 初始化LED */
     lcd_init();                         /* 初始化LCD */
-    demo_run();                         /* 运行示例程序 */
+    beep_init();
+    uc_os2_demo();                         /* 运行示例程序 */
 }
