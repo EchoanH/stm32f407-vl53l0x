@@ -3,6 +3,7 @@
 #include "./SYSTEM/usart/usart.h"
 #include "./SYSTEM/delay/delay.h"
 #include "./BSP/LED/led.h"
+#include "./BSP/KEY/key.h"
 
 
 #include "./BSP/ATK_MS53L0/atk_ms53l0.h"
@@ -12,6 +13,7 @@
 #include "./BSP/BEEP/beep.h"
 #include <stdio.h>
 #define LIMIT_MM 20U
+#define CAL_MM 100U
 
 static VL53L0X_Dev_t s_dev;
 static const char *s_stage;
@@ -164,6 +166,78 @@ static void update_range(uint8_t status, uint16_t raw)
 
 static uint8_t ready;
 
+/* A reset also restores the sensor's factory settings. Reapply only a
+ * verified absolute offset, never add it to the reported distance again. */
+static uint8_t calibrated;
+static int32_t offset_um;
+
+static void calibration_line(char *text, uint16_t color)
+{
+    uint16_t x = (lcddev.width - 216U) / 2U;
+    lcd_show_string(x, lcddev.height / 3U + 150U, 216, 16, 16, text, color);
+}
+
+static uint8_t target_in_range(uint16_t tolerance)
+{
+    VL53L0X_RangingMeasurementData_t sample;
+    uint8_t i, good = 0;
+
+    for (i = 0; i < 7; ++i)
+    {
+        if (VL53L0X_PerformSingleRangingMeasurement(&s_dev, &sample) != VL53L0X_ERROR_NONE)
+            return 0;
+        if (sample.RangeStatus == 0 &&
+            sample.RangeMilliMeter >= CAL_MM - tolerance &&
+            sample.RangeMilliMeter <= CAL_MM + tolerance)
+            ++good;
+    }
+    return good >= 5;
+}
+
+static void calibrate_offset(void)
+{
+    int32_t candidate = 0;
+    uint8_t rit = 0;
+    VL53L0X_Error status;
+    char line[40];
+
+    reset_samples();
+    no_distance("CALIBRATING  ");
+    calibration_line("Hold target at 10 cm       ", BLUE);
+    s_stage = "check target";
+    if (!target_in_range(40)) goto failed;
+
+    /* ST API 1.0.4 disables the range ignore threshold without restoring it. */
+    s_stage = "offset calibration";
+    status = VL53L0X_GetLimitCheckEnable(&s_dev, VL53L0X_CHECKENABLE_RANGE_IGNORE_THRESHOLD, &rit);
+    if (status == VL53L0X_ERROR_NONE)
+        status = VL53L0X_PerformOffsetCalibration(&s_dev, (FixPoint1616_t)CAL_MM << 16, &candidate);
+    if (status == VL53L0X_ERROR_NONE)
+        status = VL53L0X_SetLimitCheckEnable(&s_dev, VL53L0X_CHECKENABLE_RANGE_IGNORE_THRESHOLD, rit);
+    if (status != VL53L0X_ERROR_NONE)
+    {
+        printf("Calibration error=%d\r\n", (int)status);
+        goto failed;
+    }
+
+    s_stage = "verify offset";
+    if (candidate < -40000 || candidate > 40000 || !target_in_range(10)) goto failed;
+    offset_um = candidate;
+    calibrated = 1;
+    sprintf(line, "CAL OK %3ld mm              ", (long)(candidate / 1000));
+    calibration_line(line, BLUE);
+    printf("CAL OK: offset=%ld um\r\n", (long)offset_um);
+    return;
+
+failed:
+    /* The API may have cleared the offset and left TCC disabled. Force a
+     * full reset before accepting any samples or enabling the alarm. */
+    ready = 0;
+    calibration_line("CAL FAIL - retry at 10 cm  ", RED);
+    printf("CAL FAIL: %s, candidate=%ld um\r\n", s_stage, (long)candidate);
+}
+
+
 void app_init(void)
 {
     uint16_t x = (lcddev.width - 216U) / 2U;
@@ -171,6 +245,7 @@ void app_init(void)
     char limit[32];
     reset_samples();
     ready = 0;
+    calibrated = 0;
     beep_init();
     lcd_clear(WHITE);
     lcd_show_string(x, y - 84U, 216, 24, 24, "VL53L0X", BLUE);
@@ -178,7 +253,8 @@ void app_init(void)
     sprintf(limit, "Alarm below %u.%u cm", LIMIT_MM / 10U, LIMIT_MM % 10U);
     lcd_show_string(x, y + 104U, 216, 16, 16, limit, BLACK);
     no_distance("SAMPLING     ");
-    printf("Range V4 LCD=0x%04X %ux%u\r\n", lcddev.id, lcddev.width, lcddev.height);
+    lcd_show_string(x, y + 128U, 216, 16, 16, "KEY0: calibrate at 10 cm", BLUE);
+    printf("Range V5 LCD=0x%04X %ux%u\r\n", lcddev.id, lcddev.width, lcddev.height);
 }
 
 void app_task(void)
@@ -189,6 +265,11 @@ void app_task(void)
     if (!ready)
     {
         status = sensor_init();
+        if (status == VL53L0X_ERROR_NONE && calibrated)
+        {
+            s_stage = "restore offset";
+            status = VL53L0X_SetOffsetCalibrationDataMicroMeter(&s_dev, offset_um);
+        }
         if (status != VL53L0X_ERROR_NONE)
         {
             printf("FAIL: %s, error=%d\r\n", s_stage, (int)status);
@@ -198,6 +279,12 @@ void app_task(void)
         }
         ready = 1;
         printf("Init OK LCD=0x%04X %ux%u\r\n", lcddev.id, lcddev.width, lcddev.height);
+    }
+    if (key_scan(0) == KEY0_PRES)
+    {
+        calibrate_offset();
+        no_distance("SAMPLING     ");
+        return;
     }
     status = VL53L0X_PerformSingleRangingMeasurement(&s_dev, &result);
     if (status != VL53L0X_ERROR_NONE)
