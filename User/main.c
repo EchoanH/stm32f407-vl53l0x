@@ -26,14 +26,24 @@
 #include "uc-os2_demo.h"
 #include "./BSP/BEEP/beep.h"
 
+/**
+ * @brief       程序入口，先初始化硬件，再启动 uC/OS-II
+ * @param       无
+ * @retval      正常运行时由操作系统调度任务，不返回
+ */
 int main(void)
 {
-    HAL_Init();                         /* 初始化HAL库 */
-    sys_stm32_clock_init(336, 8, 2, 7); /* 设置时钟,168Mhz */
-    delay_init(168);                    /* 延时初始化 */
-    usart_init(115200);                 /* 串口初始化为115200 */
-    led_init();                         /* 初始化LED */
-    lcd_init();                         /* 初始化LCD */
-    beep_init();
-    uc_os2_demo();                         /* 运行示例程序 */
+    /* 1. 配置系统时钟。延时和串口的初始化都要用到时钟频率。 */
+    HAL_Init();                         /* 初始化 HAL 库 */
+    sys_stm32_clock_init(336, 8, 2, 7); /* 设置系统主频为 168 MHz */
+    delay_init(168);                    /* 配置延时函数和系统节拍 */
+
+    /* 2. 初始化板载外设。测距模块由控制任务单独初始化。 */
+    usart_init(115200);                 /* 串口 1 输出原始距离和滤波结果 */
+    led_init();                         /* PF9 红灯用于报警闪烁 */
+    lcd_init();                         /* 识别 LCD 型号，获取屏幕宽度和高度 */
+    beep_init();                        /* 初始化 PF8 蜂鸣器，默认关闭 */
+
+    /* 3. 进入 uc-os2_demo.c，创建启动任务并开始调度。 */
+    uc_os2_demo();
 }

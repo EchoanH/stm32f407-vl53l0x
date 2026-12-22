@@ -22,8 +22,9 @@
 #define __DEMO_H
 
 #include "range_filter.h"
-void control_task(void *arg);
-void display_init(void);
-void present(RangeReading r, char *state);
+
+void control_task(void *arg);       /* 控制任务入口，负责测距和故障重试 */
+void display_init(void);            /* 显示任务启动时绘制固定界面 */
+void present(RangeReading reading, char *state);  /* 刷新距离和状态 */
 
 #endif
