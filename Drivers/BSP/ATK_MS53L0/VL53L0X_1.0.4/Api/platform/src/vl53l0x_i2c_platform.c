@@ -98,20 +98,12 @@ int32_t VL53L0X_read_multi(uint8_t address, uint8_t index, uint8_t *pdata, int32
     if (atk_ms53l0_iic_wait_ack() == 1)
     {
         atk_ms53l0_iic_stop();
-        if (address == 0x29U && index == 0xC0U)
-        {
-            printf("I2C ID: no ACK at write address\r\n");
-        }
         return STATUS_FAIL;
     }
     atk_ms53l0_iic_send_byte(index);
     if (atk_ms53l0_iic_wait_ack() == 1)
     {
         atk_ms53l0_iic_stop();
-        if (address == 0x29U && index == 0xC0U)
-        {
-            printf("I2C ID: no ACK at register index\r\n");
-        }
         return STATUS_FAIL;
     }
     atk_ms53l0_iic_start();
@@ -119,10 +111,6 @@ int32_t VL53L0X_read_multi(uint8_t address, uint8_t index, uint8_t *pdata, int32
     if (atk_ms53l0_iic_wait_ack() == 1)
     {
         atk_ms53l0_iic_stop();
-        if (address == 0x29U && index == 0xC0U)
-        {
-            printf("I2C ID: no ACK at read address\r\n");
-        }
         return STATUS_FAIL;
     }
     while (count)

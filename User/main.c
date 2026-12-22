@@ -1,45 +1,62 @@
-ï»¿/**
+/**
  ****************************************************************************************************
  * @file        main.c
- * @author      æ­£ç‚¹åŸå­å›¢é˜Ÿ(ALIENTEK)
+ * @author      ÕıµãÔ­×ÓÍÅ¶Ó(ALIENTEK)
  * @version     V1.0
- * @date        2021-10-14
- * @brief       ä¸²å£é€šä¿¡ å®éªŒ
- * @license     Copyright (c) 2020-2032, å¹¿å·å¸‚æ˜Ÿç¿¼ç”µå­ç§‘æŠ€æœ‰é™å…¬å¸
+ * @date        2022-06-21
+ * @brief       ATK-MS53L0Ä£¿éÁ¬Ğø²âÁ¿²âÊÔÊµÑé
+ * @license     Copyright (c) 2020-2032, ¹ãÖİÊĞĞÇÒíµç×Ó¿Æ¼¼ÓĞÏŞ¹«Ë¾
  ****************************************************************************************************
  * @attention
  *
- * å®éªŒå¹³å°:æ­£ç‚¹åŸå­ æ¢ç´¢è€… F407å¼€å‘æ¿
- * åœ¨çº¿è§†é¢‘:www.yuanzige.com
- * æŠ€æœ¯è®ºå›:www.openedv.com
- * å…¬å¸ç½‘å€:www.alientek.com
- * è´­ä¹°åœ°å€:openedv.taobao.com
+ * ÊµÑéÆ½Ì¨:ÕıµãÔ­×Ó Ì½Ë÷Õß F407¿ª·¢°å
+ * ÔÚÏßÊÓÆµ:www.yuanzige.com
+ * ¼¼ÊõÂÛÌ³:www.openedv.com
+ * ¹«Ë¾ÍøÖ·:www.alientek.com
+ * ¹ºÂòµØÖ·:openedv.taobao.com
  *
  ****************************************************************************************************
  */
 
 #include "./SYSTEM/sys/sys.h"
-#include "./SYSTEM/usart/usart.h"
 #include "./SYSTEM/delay/delay.h"
+#include "./SYSTEM/usart/usart.h"
 #include "./BSP/LED/led.h"
 #include "./BSP/KEY/key.h"
 #include "./BSP/LCD/lcd.h"
-#include "./app.h"
+#include "demo.h"
+
+/**
+ * @brief       ÏÔÊ¾ÊµÑéĞÅÏ¢
+ * @param       ÎŞ
+ * @retval      ÎŞ
+ */
+void show_mesg(void)
+{
+    /* LCDÏÔÊ¾ÊµÑéĞÅÏ¢ */
+    lcd_show_string(10, 10, 220, 32, 32, "STM32", RED);
+    lcd_show_string(10, 47, 220, 24, 24, "ATK-MS53L0", RED);
+    lcd_show_string(10, 76, 220, 16, 16, "ATOM@ALIENTEK", RED);
+    
+    /* ´®¿ÚÊä³öÊµÑéĞÅÏ¢ */
+    printf("\n");
+    printf("********************************\r\n");
+    printf("STM32\r\n");
+    printf("ATK-MS53L0\r\n");
+    printf("ATOM@ALIENTEK\r\n");
+    printf("********************************\r\n");
+    printf("\r\n");
+}
 
 int main(void)
 {
-    HAL_Init();
-    sys_stm32_clock_init(336, 8, 2, 7);
-    delay_init(168);
-    usart_init(115200);
-    led_init();
-    key_init();
-    lcd_init();
-    app_init();
-
-    while (1)
-    {
-        app_task();
-    }
+    HAL_Init();                         /* ³õÊ¼»¯HAL¿â */
+    sys_stm32_clock_init(336, 8, 2, 7); /* ÉèÖÃÊ±ÖÓ,168Mhz */
+    delay_init(168);                    /* ÑÓÊ±³õÊ¼»¯ */
+    usart_init(115200);                 /* ´®¿Ú³õÊ¼»¯Îª115200 */
+    led_init();                         /* ³õÊ¼»¯LED */
+    key_init();                         /* ³õÊ¼»¯°´¼ü */
+    lcd_init();                         /* ³õÊ¼»¯LCD */
+    show_mesg();                        /* ÏÔÊ¾ÊµÑéĞÅÏ¢ */
+    demo_run();                         /* ÔËĞĞÊ¾Àı³ÌĞò */
 }
-

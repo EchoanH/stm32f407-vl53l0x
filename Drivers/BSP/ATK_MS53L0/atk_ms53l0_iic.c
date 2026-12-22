@@ -28,7 +28,7 @@
  */
 static inline void atk_ms53l0_iic_delay(void)
 {
-    delay_us(6);  /* Allow more settling time on jumper wires. */
+    delay_us(2);
 }
 
 /**
