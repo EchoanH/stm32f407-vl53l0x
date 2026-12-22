@@ -1,12 +1,23 @@
-# STM32F407 · ATK-MS53L0 官方连续测量例程
+# STM32F407 · VL53L0X 连续测距与近距离报警
 
-当前工程用于检查串口原始距离。源码来自正点原子新资料的「ATK-MS53L0 模块连续测量测试实验 / 探索者 STM32F407 开发板」。参见 [原厂说明](readme.txt) 和 [测量循环](User/demo.c)。
+基于正点原子探索者 F407 的 ATK-MS53L0 连续测量例程。上电后自动测距，LCD 以厘米显示一位小数。保留 ST 初始化所需的参考校准和 SPAD 管理，无需按键或放置校准板。
 
-## 构建与观察
+## 构建与接线
 
-1. 使用 Keil MDK 5、ARM Compiler 5.06 update 6（build 750）及 STM32F4xx_DFP 3.1.1，打开 [VL53L0X.uvprojx](Projects/MDK-ARM/VL53L0X.uvprojx)，选择 `ATK-MS53L0` 目标并 Rebuild。
-2. 本版固件为 `Output/Official/VL53L0X.hex`。原厂工程使用 ARMCC 5.06 u7 和 DFP 2.16.0。本地工程保留 [4 KB 启动栈](User/startup_range.s)，原包的 1 KB 小于本次链接报告的 1240 字节已知最大栈深度。
-3. 核对 SCL PB11、SDA PB10、XSH PC0。启动后 LCD 只显示实验标题。通过 USART1（115200、8N1）观察 `Distance: 100mm` 等输出。一直出现 `ATK-MS53L0 Detect Failed!` 时检查模块连接和跳线。
-4. 官方连续模式只启动一次，单次测量预算 20 ms。官方连续定时例程另外设置 1000 ms 周期。两者都通过串口输出毫米值。原版未检查 RangeStatus，异常读数不能直接作为有效距离。
+使用 Keil MDK 5、ARMCC 5.06 update 6 和 STM32F4xx_DFP 3.1.1。打开 [VL53L0X.uvprojx](Projects/MDK-ARM/VL53L0X.uvprojx)，选择 ATK-MS53L0 目标并 Rebuild。固件为 `Output/Range/VL53L0X.hex`。原始串口例程见提交 5629d30。
 
-当前工程未编入 `User/range_app.c`。如需 LCD 动态距离、KEY0 偏移校准和 2 cm 报警，完整版本见 [V7 的 21ace8d](https://github.com/EchoanH/stm32f407-vl53l0x/tree/21ace8d)。本版只做了离线编译，尚未实机验证。
+SCL 接 PB11，SDA 接 PB10，XSH 接 PC0。PF8 控制蜂鸣器，PF9 控制红灯。USART1 使用 115200、8N1，输出 RangeStatus、原始毫米值 raw、滤波毫米值 filtered、当前帧有效标志 valid 和报警标志 alarm。
+
+## 测距与报警
+
+- [demo.c](User/demo.c) 设置连续测量，单次预算 50 ms。通信异常或等待读数超时会关闭报警并重试初始化。
+- [range_filter.c](User/range_filter.c) 只接收 RangeStatus 为 0 且在 1～2000 mm 的数据。前两帧无效时 LCD 标记 HOLD 并保留上次结果和报警状态，连续第三帧无效时清空历史、关闭报警并显示 INVALID RANGE。
+- 最近五个有效值取中位数，再对最近九个中位数做四舍五入的滑动平均。中位数与上一输出相差至少 16 mm 时重置平均窗口。前几帧用已有样本填充。
+- 收满五个有效值后，连续两次中位数和显示值均小于 20 mm 才启动蜂鸣器并闪烁红灯。有效显示值回到 20 mm 或以上时解除。该阈值位于模块近端盲区内，目标过近时可能无有效读数，无法保证实物触发。
+- 原 V7 的 range_app.c 未编入工程。原厂 readme.txt 只描述原始串口例程。
+
+## 离线模拟
+
+安装 Python、openpyxl 和 GCC。将 GCC 加入 PATH，在仓库根目录执行 `python tests/replay.py "距离测量数据.xlsx的实际路径"`。脚本编译实际滤波和显示报警函数，用模拟接口代替 LCD、LED、蜂鸣器和时钟，读取 Sheet1 第一列的 Distance 毫米记录。原始文件不随仓库分发。
+
+原例程记录没有 RangeStatus，回放按状态 0 输入，仅按数值范围剔除异常。模拟另测非零状态、孤立尖峰、连续丢帧、恢复和 19/20 mm 边界。回放沿用原采样顺序，不代表 50 ms 模式的实测精度或响应时间。

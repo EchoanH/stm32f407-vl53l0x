@@ -24,111 +24,116 @@
 #include "./SYSTEM/usart/usart.h"
 #include "./SYSTEM/delay/delay.h"
 
+#include "./BSP/BEEP/beep.h"
+#include "./BSP/LCD/lcd.h"
+#include "range_filter.h"
+#include <stdio.h>
+
 #define DEMO_DEV_IIC_ADDDR  (ATK_MS53L0_IIC_ADDR + 1)               /* IIC通讯地址 */
 #define DEMO_DEVICE_MODE    VL53L0X_DEVICEMODE_CONTINUOUS_RANGING   /* 连续测量模式 */
-#define DEMO_BUDGET_TIME    (20*1000)                               /* 测量时间 */
+#define DEMO_BUDGET_TIME 50000U
+static VL53L0X_Dev_t demo_dev;
+static uint16_t x, y;
 
-/* VL53L0X设备结构体 */
-static VL53L0X_Dev_t demo_dev = {
-    .I2cDevAddr = ATK_MS53L0_IIC_ADDR,                              /* 上电默认IIC通讯地址 */
-};
-
-/**
- * @brief       检测设备
- * @param       dev     : 设备
- *              iic_addr: 设备IIC通讯地址
- * @retval      0: 设备无误
- *              1: 设备有误
- */
-static void demo_detect_device(VL53L0X_DEV dev, uint8_t iic_addr)
+static int start_sensor(void)
 {
-    uint16_t module_id = 0;
-    
-    /* 获取设备模块ID */
-    VL53L0X_RdWord(dev, VL53L0X_REG_IDENTIFICATION_MODEL_ID, &module_id);
-    if (module_id != ATK_MS53L0_MODULE_ID)
-    {
-        printf("ATK-MS53L0 Detect Failed!\r\n");
-        while (1)
-        {
-            LED0_TOGGLE();
-            delay_ms(200);
-        }
-    }
-    
-    /* 设置设备IIC通讯地址 */
-    if (iic_addr != dev->I2cDevAddr)
-    {
-        VL53L0X_SetDeviceAddress(dev, iic_addr << 1);
-        dev->I2cDevAddr = iic_addr;
-    }
-    
-    /* 设备一次性初始化 */
-    VL53L0X_DataInit(dev);
+    VL53L0X_DEV dev = &demo_dev;
+    uint16_t id = 0;
+    uint8_t vhv, phase, aperture;
+    uint32_t spads;
+    atk_ms53l0_hw_init();
+    VL53L0X_comms_initialise(0, 0);
+    dev->I2cDevAddr = ATK_MS53L0_IIC_ADDR;
+    if (VL53L0X_RdWord(dev, VL53L0X_REG_IDENTIFICATION_MODEL_ID, &id) ||
+        id != ATK_MS53L0_MODULE_ID) return -1;
+    if (VL53L0X_SetDeviceAddress(dev, DEMO_DEV_IIC_ADDDR << 1)) return -2;
+    dev->I2cDevAddr = DEMO_DEV_IIC_ADDDR;
+
+    /* Sensor reference setup only. No target-based offset calibration. */
+    if (VL53L0X_DataInit(dev) || VL53L0X_StaticInit(dev) ||
+        VL53L0X_PerformRefCalibration(dev, &vhv, &phase) ||
+        VL53L0X_PerformRefSpadManagement(dev, &spads, &aperture)) return -3;
+    if (VL53L0X_SetDeviceMode(dev, DEMO_DEVICE_MODE) ||
+        VL53L0X_SetMeasurementTimingBudgetMicroSeconds(dev, DEMO_BUDGET_TIME)) return -4;
+    return VL53L0X_StartMeasurement(dev);
 }
 
-/**
- * @brief       配置设备
- * @param       dev: 设备
- * @retval      0: 配置成功
- *              1: 配置失败
- */
-static void demo_config_device(VL53L0X_DEV dev)
+static void present(RangeReading r, char *state)
 {
-    uint8_t vhvsettings;
-    uint8_t phasecal;
-    uint32_t refspadcount;
-    uint8_t isaperturespads;
-    
-    /* 设备基础初始化 */
-    VL53L0X_StaticInit(dev);
-    
-    /* 参考校准 */
-    VL53L0X_PerformRefCalibration(dev, &vhvsettings, &phasecal);
-    
-    /* 参考Spad管理 */
-    VL53L0X_PerformRefSpadManagement(dev, &refspadcount, &isaperturespads);
-    
-    /* 设置设备模式 */
-    VL53L0X_SetDeviceMode(dev, DEMO_DEVICE_MODE);
-    
-    /* 设置测量时间 */
-    VL53L0X_SetMeasurementTimingBudgetMicroSeconds(dev, DEMO_BUDGET_TIME);
+    static uint32_t last_flash;
+    static uint8_t active;
+    uint32_t now = HAL_GetTick();
+    uint16_t color = r.alarm ? RED : (r.valid ? BLACK : BLUE);
+    char value[20] = "  --.- cm";
+
+    BEEP(r.alarm);
+    if (!r.alarm) LED0(1);
+    else if (!active || now - last_flash >= 200U)
+    {
+        if (!active) LED0(0);
+        else LED0_TOGGLE();
+        last_flash = now;
+    }
+    active = r.alarm;
+    if (r.mm)
+        sprintf(value, "%4u.%u cm", r.mm / 10U, r.mm % 10U);
+    lcd_show_string(x, y, 216, 32, 32, value, color);
+    lcd_show_string(x, y + 54U, 216, 24, 24, state, color);
 }
 
-/**
- * @brief       例程演示入口函数
- * @param       无
- * @retval      无
- */
-void demo_run(void)
+static void process_sample(uint8_t status, uint16_t raw)
 {
-    uint8_t ret;
+    RangeReading r = range_update(status, raw);
+    char *state = r.valid ? (r.alarm ? "TOO CLOSE    " : "NORMAL       ") :
+                            (r.mm ? "HOLD         " : "INVALID RANGE");
+    present(r, state);
+    printf("RangeStatus=%u raw=%u mm filtered=%u mm valid=%u alarm=%u\r\n",
+           (unsigned)status, (unsigned)raw, (unsigned)r.mm, (unsigned)r.valid, (unsigned)r.alarm);
+}
+
+static void run_continuous(void)
+{
     VL53L0X_RangingMeasurementData_t data;
-    
-    atk_ms53l0_hw_init();                               /* 硬件相关初始化 */
-    VL53L0X_comms_initialise(NULL, NULL);               /* 通讯接口初始化 */
-    demo_detect_device(&demo_dev, DEMO_DEV_IIC_ADDDR);  /* 检测设备 */
-    demo_config_device(&demo_dev);                      /* 配置设备 */
-    
-    printf("ATK-MS53L0 Config Succedded!\r\n");
-    
-    /* 启动设备测量 */
-    VL53L0X_StartMeasurement(&demo_dev);
-    
+    uint32_t started = HAL_GetTick();
+    uint8_t ready;
     while (1)
     {
-        /* 等待设备测量完毕 */
-        do {
-            VL53L0X_GetMeasurementDataReady(&demo_dev, &ret);
-        } while (ret != 1);
-        
-        /* 清除中断标志 */
-        VL53L0X_ClearInterruptMask(&demo_dev, 0);
-        
-        /* 获取测量值 */
-        VL53L0X_GetRangingMeasurementData(&demo_dev, &data);
-        
-        printf("Distance: %dmm\r\n", data.RangeMilliMeter);
+        if (VL53L0X_GetMeasurementDataReady(&demo_dev, &ready)) return;
+        if (!ready)
+        {
+            if (HAL_GetTick() - started >= 500U) return;
+            delay_ms(1);
+            continue;
+        }
+        if (VL53L0X_GetRangingMeasurementData(&demo_dev, &data) ||
+            VL53L0X_ClearInterruptMask(&demo_dev, 0)) return;
+        process_sample(data.RangeStatus, data.RangeMilliMeter);
+        started = HAL_GetTick();
+    }
+}
+
+void demo_run(void)
+{
+    RangeReading empty = {0};
+    char limit[32];
+    int err;
+    beep_init();
+    x = (lcddev.width - 216U) / 2U;
+    y = lcddev.height / 3U;
+    lcd_clear(WHITE);
+    lcd_show_string(x, y - 84U, 216, 24, 24, "VL53L0X", BLUE);
+    lcd_show_string(x, y - 32U, 216, 16, 16, "Distance", BLACK);
+    sprintf(limit, "Alarm below %u.%u cm", LIMIT_MM / 10U, LIMIT_MM % 10U);
+    lcd_show_string(x, y + 104U, 216, 16, 16, limit, BLACK);
+    printf("Continuous ranging %lu us\r\n", (unsigned long)DEMO_BUDGET_TIME);
+    while (1)
+    {
+        range_reset();
+        present(empty, "SAMPLING     ");
+        err = start_sensor();
+        if (!err) run_continuous();
+        present(empty, err ? "CHECK I2C    " : "READ ERROR   ");
+        printf("Sensor restart, init=%d\r\n", err);
+        delay_ms(500);
     }
 }

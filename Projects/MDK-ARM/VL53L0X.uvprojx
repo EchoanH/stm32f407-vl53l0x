@@ -48,14 +48,14 @@
             <NotGenerated>0</NotGenerated>
             <InvalidFlash>1</InvalidFlash>
           </TargetStatus>
-          <OutputDirectory>..\..\Output\Official\</OutputDirectory>
+          <OutputDirectory>..\..\Output\Range\</OutputDirectory>
           <OutputName>VL53L0X</OutputName>
           <CreateExecutable>1</CreateExecutable>
           <CreateLib>0</CreateLib>
           <CreateHexFile>1</CreateHexFile>
           <DebugInformation>1</DebugInformation>
           <BrowseInformation>0</BrowseInformation>
-          <ListingPath>..\..\Output\Official\</ListingPath>
+          <ListingPath>..\..\Output\Range\</ListingPath>
           <HexFormatSelection>1</HexFormatSelection>
           <Merge32K>0</Merge32K>
           <CreateBatchFile>0</CreateBatchFile>
@@ -414,6 +414,11 @@
               <FileType>1</FileType>
               <FilePath>..\..\User\demo.c</FilePath>
             </File>
+            <File>
+              <FileName>range_filter.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\range_filter.c</FilePath>
+            </File>
           </Files>
         </Group>
         <Group>
@@ -533,6 +538,11 @@
               <FileName>led.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\Drivers\BSP\LED\led.c</FilePath>
+            </File>
+            <File>
+              <FileName>beep.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\Drivers\BSP\BEEP\beep.c</FilePath>
             </File>
             <File>
               <FileName>key.c</FileName>
