@@ -123,7 +123,8 @@ void demo_run(void)
     lcd_clear(WHITE);
     lcd_show_string(x, y - 84U, 216, 24, 24, "VL53L0X", BLUE);
     lcd_show_string(x, y - 32U, 216, 16, 16, "Distance", BLACK);
-    sprintf(limit, "Alarm below %u.%u cm", LIMIT_MM / 10U, LIMIT_MM % 10U);
+    sprintf(limit, "ON < %u.%u  OFF >= %u.%u cm", LIMIT_MM / 10U, LIMIT_MM % 10U,
+            ALARM_RELEASE_MM / 10U, ALARM_RELEASE_MM % 10U);
     lcd_show_string(x, y + 104U, 216, 16, 16, limit, BLACK);
     printf("Continuous ranging %lu us\r\n", (unsigned long)DEMO_BUDGET_TIME);
     while (1)

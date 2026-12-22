@@ -57,12 +57,18 @@ with tempfile.TemporaryDirectory() as tmp:
     src.write_text(mock,encoding='utf8')
     exe=Path(tmp)/'test.exe'
     sp.run(['gcc','-std=c11','-Wall','-Werror','-I',root/'User',src,root/'User/range_filter.c','-o',exe],check=True)
-    step=run([(100,0)]*15+[(19,0)]*14+[(100,0)]*8)
-    assert step[17][0]==19 and step[18][2:] == (1,'TOO CLOSE',1)
+    step=run([(100,0)]*15+[(49,0)]*14+[(100,0)]*8)
+    assert step[17][0]==49 and step[18][2:] == (1,'TOO CLOSE',1)
     assert not step[22][4] and step[26][4] and step[31][2]==0
-    assert all(not r[2] for r in run([(20,0)]*20))
+    for mm in range(50, 56):
+        assert all(not r[2] for r in run([(mm,0)]*20))
+    band=run([(49,0)]*10 + [(50,0)]*15 + [(54,0)]*15 + [(55,0)]*15 + [(51,0)]*15)
+    assert all(r[2] for r in band[5:40])
+    release=next(i for i,r in enumerate(band) if r[0]>=55)
+    assert all(r[2] for r in band[5:release])
+    assert not any(r[2] for r in band[release:])
     assert all(not r[2] for r in run([(100,0)]*10+[(1,0)]+[(100,0)]*10))
-    loss=run([(19,0)]*8+[(10,4),(8190,0),(0,0),(100,0)])
+    loss=run([(49,0)]*8+[(10,4),(8190,0),(0,0),(100,0)])
     assert loss[8][3]=='HOLD' and loss[9][2] and loss[10]==(0,0,0,'INVALID RANGE',0)
     assert loss[11]==(100,1,0,'NORMAL',0)
     assert not any(r[2] for r in run([(10,4)]*20))

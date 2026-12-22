@@ -58,7 +58,12 @@ RangeReading range_update(uint8_t status, uint16_t raw)
     head = (head + 1U) % MEAN_N;
     reading.mm = (uint16_t)((sum + length / 2U) / length);
 
-    if (used == MEDIAN_N && reading.mm < LIMIT_MM)
+    if (reading.alarm)
+    {
+        if (reading.mm >= ALARM_RELEASE_MM) reading.alarm = 0;
+        confirming = 0;
+    }
+    else if (used == MEDIAN_N && reading.mm < LIMIT_MM)
     {
         /* A lagging average alone must not start a new alarm. */
         if (confirming && median < LIMIT_MM) reading.alarm = 1;
