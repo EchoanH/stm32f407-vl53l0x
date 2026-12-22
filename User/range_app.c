@@ -60,8 +60,24 @@ static VL53L0X_Error sensor_init(void)
     s_stage = "single ranging mode";
     status = VL53L0X_SetDeviceMode(&s_dev, VL53L0X_DEVICEMODE_SINGLE_RANGING);
     if (status != VL53L0X_ERROR_NONE) return status;
+    /* ST VL53L0X API 1.0.4 SingleRanging_High_Accuracy, UM2039 7.1.
+     * Limit values use Q16.16. Sigma is independent of the alarm threshold. */
+    s_stage = "enable sigma check";
+    status = VL53L0X_SetLimitCheckEnable(&s_dev, VL53L0X_CHECKENABLE_SIGMA_FINAL_RANGE, 1);
+    if (status != VL53L0X_ERROR_NONE) return status;
+    s_stage = "enable signal check";
+    status = VL53L0X_SetLimitCheckEnable(&s_dev, VL53L0X_CHECKENABLE_SIGNAL_RATE_FINAL_RANGE, 1);
+    if (status != VL53L0X_ERROR_NONE) return status;
+    s_stage = "signal limit";
+    status = VL53L0X_SetLimitCheckValue(&s_dev, VL53L0X_CHECKENABLE_SIGNAL_RATE_FINAL_RANGE,
+                                        (FixPoint1616_t)(65536U / 4U)); /* 0.25 MCPS */
+    if (status != VL53L0X_ERROR_NONE) return status;
+    s_stage = "sigma limit";
+    status = VL53L0X_SetLimitCheckValue(&s_dev, VL53L0X_CHECKENABLE_SIGMA_FINAL_RANGE,
+                                        (FixPoint1616_t)(18U << 16)); /* 18 mm */
+    if (status != VL53L0X_ERROR_NONE) return status;
     s_stage = "measurement timing budget";
-    return VL53L0X_SetMeasurementTimingBudgetMicroSeconds(&s_dev, 66000);
+    return VL53L0X_SetMeasurementTimingBudgetMicroSeconds(&s_dev, 200000U);
 }
 
 
@@ -307,7 +323,7 @@ void app_init(void)
     lcd_show_string(x, y + 104U, 216, 16, 16, limit, BLACK);
     no_distance("SAMPLING     ");
     lcd_show_string(x, y + 128U, 216, 16, 16, "Hold KEY0: CAL at 10 cm", BLUE);
-    printf("Range V6 LCD=0x%04X %ux%u\r\n", lcddev.id, lcddev.width, lcddev.height);
+    printf("Range V7 LCD=0x%04X %ux%u\r\n", lcddev.id, lcddev.width, lcddev.height);
 }
 
 void app_task(void)
@@ -331,7 +347,7 @@ void app_task(void)
             return;
         }
         ready = 1;
-        printf("Init OK LCD=0x%04X %ux%u\r\n", lcddev.id, lcddev.width, lcddev.height);
+        printf("Init OK LCD=0x%04X %ux%u High Accuracy 200 ms\r\n", lcddev.id, lcddev.width, lcddev.height);
     }
     if (calibration_requested())
     {
