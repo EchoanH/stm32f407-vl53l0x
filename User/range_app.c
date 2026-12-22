@@ -61,12 +61,13 @@ static VL53L0X_Error sensor_init(void)
     status = VL53L0X_SetDeviceMode(&s_dev, VL53L0X_DEVICEMODE_SINGLE_RANGING);
     if (status != VL53L0X_ERROR_NONE) return status;
     s_stage = "measurement timing budget";
-    return VL53L0X_SetMeasurementTimingBudgetMicroSeconds(&s_dev, 33000);
+    return VL53L0X_SetMeasurementTimingBudgetMicroSeconds(&s_dev, 66000);
 }
 
 
 /* 最近五个有效值取中位数。无效帧不参与排序，连续三次丢失后清空历史。 */
 static uint16_t samples[5];
+static uint32_t smooth_q8;
 static uint8_t count, next_sample, missed, alarm, confirming;
 
 static void reset_samples(void)
@@ -74,24 +75,40 @@ static void reset_samples(void)
     count = next_sample = missed = alarm = confirming = 0;
 }
 
-static uint16_t median_mm(uint16_t mm)
+static void sort_mm(const uint16_t *values, uint16_t *sorted, uint8_t n)
 {
-    uint16_t sorted[5];
     uint8_t i, j;
-    samples[next_sample] = mm;
-    next_sample = (next_sample + 1U) % 5U;
-    if (count < 5) count++;
-    for (i = 0; i < count; i++)
+    for (i = 0; i < n; i++)
     {
         j = i;
-        while (j && sorted[j - 1] > samples[i])
+        while (j && sorted[j - 1] > values[i])
         {
             sorted[j] = sorted[j - 1];
             j--;
         }
-        sorted[j] = samples[i];
+        sorted[j] = values[i];
     }
-    return sorted[count / 2];
+}
+
+static uint16_t filtered_mm(uint16_t raw)
+{
+    uint16_t sorted[5], median;
+    uint32_t target;
+    samples[next_sample] = raw;
+    next_sample = (next_sample + 1U) % 5U;
+    if (count < 5) count++;
+    sort_mm(samples, sorted, count);
+    median = sorted[count / 2];
+    target = (uint32_t)median << 8;
+
+    /* Keep fractional mm between frames. Never smooth across the alarm
+     * threshold, on startup, or following a large step in the median. */
+    if (count < 3 || median <= LIMIT_MM + 5U || smooth_q8 <= ((LIMIT_MM + 5U) << 8) ||
+        target > smooth_q8 + (8U << 8) || smooth_q8 > target + (8U << 8))
+        smooth_q8 = target;
+    else
+        smooth_q8 = (3U * smooth_q8 + target + 2U) / 4U;
+    return (uint16_t)((smooth_q8 + 128U) >> 8);
 }
 
 /* 使用实验箱竖屏的实际宽高，距离和状态各占固定一行。 */
@@ -131,7 +148,7 @@ static void update_range(uint8_t status, uint16_t raw)
         return;
     }
     missed = 0;
-    mm = median_mm(raw);
+    mm = filtered_mm(raw);
     /* 先收集至少三帧，单次尖峰不能启动报警。 */
     near = count >= 3 && mm < LIMIT_MM;
     /* 连续两次中位数过近才启动，滤掉孤立波动。 */
@@ -177,21 +194,56 @@ static void calibration_line(char *text, uint16_t color)
     lcd_show_string(x, lcddev.height / 3U + 150U, 216, 16, 16, text, color);
 }
 
+/* Require a release after power-up and after each calibration. Ranging
+ * continues during the hold, even when KEY0 is stuck low at startup. */
+static uint8_t key_armed, holding;
+static uint8_t calibration_requested(void)
+{
+    static uint32_t started;
+    if (KEY0 != 0)
+    {
+        key_armed = 1;
+        holding = 0;
+    }
+    else if (key_armed)
+    {
+        if (!holding)
+        {
+            holding = 1;
+            started = HAL_GetTick();
+        }
+        else if (HAL_GetTick() - started >= 800U)
+        {
+            key_armed = holding = 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static uint8_t target_in_range(uint16_t tolerance)
 {
     VL53L0X_RangingMeasurementData_t sample;
-    uint8_t i, good = 0;
+    uint16_t values[15], sorted[15], median;
+    uint8_t i, n = 0, stable = 0;
 
-    for (i = 0; i < 7; ++i)
+    for (i = 0; i < 15; ++i)
     {
         if (VL53L0X_PerformSingleRangingMeasurement(&s_dev, &sample) != VL53L0X_ERROR_NONE)
             return 0;
-        if (sample.RangeStatus == 0 &&
-            sample.RangeMilliMeter >= CAL_MM - tolerance &&
-            sample.RangeMilliMeter <= CAL_MM + tolerance)
-            ++good;
+        if (sample.RangeStatus == 0 && sample.RangeMilliMeter > 0)
+            values[n++] = sample.RangeMilliMeter;
     }
-    return good >= 5;
+    if (n < 12) return 0;
+    sort_mm(values, sorted, n);
+    median = sorted[n / 2];
+    for (i = 0; i < n; ++i)
+    {
+        if (sorted[i] + 5U >= median && sorted[i] <= median + 5U)
+            ++stable;
+    }
+    printf("CAL: valid=%u stable=%u median=%u mm\r\n", n, stable, median);
+    return stable >= 12 && median >= CAL_MM - tolerance && median <= CAL_MM + tolerance;
 }
 
 static void calibrate_offset(void)
@@ -205,7 +257,7 @@ static void calibrate_offset(void)
     no_distance("CALIBRATING  ");
     calibration_line("Hold target at 10 cm       ", BLUE);
     s_stage = "check target";
-    if (!target_in_range(40)) goto failed;
+    if (!target_in_range(30)) goto failed;
 
     /* ST API 1.0.4 disables the range ignore threshold without restoring it. */
     s_stage = "offset calibration";
@@ -221,7 +273,7 @@ static void calibrate_offset(void)
     }
 
     s_stage = "verify offset";
-    if (candidate < -40000 || candidate > 40000 || !target_in_range(10)) goto failed;
+    if (candidate < -40000 || candidate > 40000 || !target_in_range(3)) goto failed;
     offset_um = candidate;
     calibrated = 1;
     sprintf(line, "CAL OK %3ld mm              ", (long)(candidate / 1000));
@@ -246,6 +298,7 @@ void app_init(void)
     reset_samples();
     ready = 0;
     calibrated = 0;
+    key_armed = holding = 0;
     beep_init();
     lcd_clear(WHITE);
     lcd_show_string(x, y - 84U, 216, 24, 24, "VL53L0X", BLUE);
@@ -253,8 +306,8 @@ void app_init(void)
     sprintf(limit, "Alarm below %u.%u cm", LIMIT_MM / 10U, LIMIT_MM % 10U);
     lcd_show_string(x, y + 104U, 216, 16, 16, limit, BLACK);
     no_distance("SAMPLING     ");
-    lcd_show_string(x, y + 128U, 216, 16, 16, "KEY0: calibrate at 10 cm", BLUE);
-    printf("Range V5 LCD=0x%04X %ux%u\r\n", lcddev.id, lcddev.width, lcddev.height);
+    lcd_show_string(x, y + 128U, 216, 16, 16, "Hold KEY0: CAL at 10 cm", BLUE);
+    printf("Range V6 LCD=0x%04X %ux%u\r\n", lcddev.id, lcddev.width, lcddev.height);
 }
 
 void app_task(void)
@@ -280,7 +333,7 @@ void app_task(void)
         ready = 1;
         printf("Init OK LCD=0x%04X %ux%u\r\n", lcddev.id, lcddev.width, lcddev.height);
     }
-    if (key_scan(0) == KEY0_PRES)
+    if (calibration_requested())
     {
         calibrate_offset();
         no_distance("SAMPLING     ");
@@ -297,5 +350,5 @@ void app_task(void)
         return;
     }
     update_range(result.RangeStatus, result.RangeMilliMeter);
-    delay_ms(60);
+    delay_ms(15);
 }
