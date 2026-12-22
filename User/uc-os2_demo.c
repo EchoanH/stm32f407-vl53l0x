@@ -10,7 +10,7 @@
 #include "./BSP/BEEP/beep.h"
 #include "os.h"
 #include "uc-os2_demo.h"
-#include "demo.h"
+#include "ranging.h"
 
 /* 一、任务配置
  * uC/OS-II 的优先级数值越小，任务越先运行。
@@ -45,24 +45,6 @@ static RangeReading latest;             /* 最近一次测距结果 */
 static char *latest_state = "SAMPLING     ";
 
 /**
- * @brief       检查操作系统函数的返回值
- * @param       error：uC/OS-II 返回的错误码
- * @retval      无
- */
-static void check(INT8U error)
-{
-    if (error != OS_ERR_NONE)
-    {
-        /* 内核对象或任务操作失败，关闭蜂鸣器，点亮红灯提示故障。 */
-        BEEP(0);
-        LED0(0);
-        while (1)
-        {
-        }
-    }
-}
-
-/**
  * @brief       控制任务发布测距结果，通知报警任务和显示任务
  * @param       reading：测距结果；state：长期有效的状态字符串
  * @retval      无
@@ -73,11 +55,9 @@ void publish_range(RangeReading reading, char *state)
 
     /* 距离和状态一起更新，避免 LCD 显示两次不同测量的数据。 */
     OSMutexPend(range_mutex, 0, &err);
-    check(err);
     latest = reading;
     latest_state = state;               /* 只保存地址，调用处使用字符串常量 */
-    err = OSMutexPost(range_mutex);
-    check(err);
+    OSMutexPost(range_mutex);
 
     /* 先处理报警，再通知 LCD 刷新。发送通知前已释放互斥锁。 */
     if (reading.alarm == 1)
@@ -88,10 +68,8 @@ void publish_range(RangeReading reading, char *state)
     {
         OSFlagPost(range_flags, FLAG_ALARM, OS_FLAG_CLR, &err);
     }
-    check(err);
 
     OSFlagPost(range_flags, FLAG_DISPLAY, OS_FLAG_SET, &err);
-    check(err);
 }
 
 /**
@@ -112,15 +90,12 @@ static void show_info(void *arg)
     {
         /* 等待显示标志，收到后自动清除这一位，保留报警标志。 */
         OSFlagPend(range_flags, FLAG_DISPLAY, OS_FLAG_WAIT_SET_ANY | OS_FLAG_CONSUME, 0, &err);
-        check(err);
 
         /* 只在复制数据时加锁，耗时的刷屏操作放在解锁后。 */
         OSMutexPend(range_mutex, 0, &err);
-        check(err);
         reading = latest;
         state = latest_state;
-        err = OSMutexPost(range_mutex);
-        check(err);
+        OSMutexPost(range_mutex);
 
         present(reading, state);
     }
@@ -140,7 +115,6 @@ static void alarm_task(void *arg)
     {
         /* 没有报警时一直等待，不占用 CPU 轮询。 */
         OSFlagPend(range_flags, FLAG_ALARM, OS_FLAG_WAIT_SET_ANY, 0, &err);
-        check(err);
         BEEP(1);                        /* 蜂鸣器高电平响 */
         LED0(0);                        /* 红灯低电平亮 */
 
@@ -148,18 +122,11 @@ static void alarm_task(void *arg)
         {
             /* 每次最多等待 200 ms。收到解除信号时立即退出，不必等满 200 ms。 */
             OSFlagPend(range_flags, FLAG_ALARM, OS_FLAG_WAIT_CLR_ALL, OS_TICKS_PER_SEC / 5U, &err);
-            if (err == OS_ERR_NONE)
+            if (err != OS_ERR_TIMEOUT)
             {
-                break;                  /* 控制任务已清除报警标志 */
+                break;                  /* 解除报警或等待出错时退出 */
             }
-            if (err == OS_ERR_TIMEOUT)
-            {
-                LED0_TOGGLE();          /* 等待超时说明仍在报警，翻转红灯 */
-            }
-            else
-            {
-                check(err);             /* 其他错误交给内核错误处理函数 */
-            }
+            LED0_TOGGLE();              /* 等待超时，继续报警并翻转红灯 */
         }
 
         BEEP(0);
@@ -183,33 +150,28 @@ static void start_task(void *arg)
     OSStatInit();                       /* 初始化 CPU 使用率统计 */
 
     range_mutex = OSMutexCreate(RANGE_MUTEX_PRIO, &err);
-    check(err);
     range_flags = OSFlagCreate(0, &err); /* 初始时所有标志位均为 0 */
-    check(err);
 
     /* 创建期间锁定调度，防止高优先级任务提前运行。
      * 堆栈从高地址向低地址增长，最后一个元素为初始栈顶。
      * 任务 ID 与优先级取相同数值。各任务均开启堆栈检查、清零和浮点上下文保存。
      */
     OSSchedLock();
-
-    err = OSTaskCreateExt(show_info, 0, &show_stack[SHOW_STK_SIZE - 1],
-                          SHOW_TASK_PRIO, SHOW_TASK_PRIO,
-                          show_stack, SHOW_STK_SIZE, 0,
-                          OS_TASK_OPT_STK_CHK | OS_TASK_OPT_STK_CLR | OS_TASK_OPT_SAVE_FP);
-    check(err);
-
-    err = OSTaskCreateExt(control_task, 0, &control_stack[CONTROL_STK_SIZE - 1],
-                          CONTROL_TASK_PRIO, CONTROL_TASK_PRIO,
-                          control_stack, CONTROL_STK_SIZE, 0,
-                          OS_TASK_OPT_STK_CHK | OS_TASK_OPT_STK_CLR | OS_TASK_OPT_SAVE_FP);
-    check(err);
-
-    err = OSTaskCreateExt(alarm_task, 0, &alarm_stack[ALARM_STK_SIZE - 1],
-                          ALARM_TASK_PRIO, ALARM_TASK_PRIO,
-                          alarm_stack, ALARM_STK_SIZE, 0,
-                          OS_TASK_OPT_STK_CHK | OS_TASK_OPT_STK_CLR | OS_TASK_OPT_SAVE_FP);
-    check(err);
+		/*显示任务*/
+    OSTaskCreateExt(show_info, 0, &show_stack[SHOW_STK_SIZE - 1],
+                    SHOW_TASK_PRIO, SHOW_TASK_PRIO,
+                    show_stack, SHOW_STK_SIZE, 0,
+                    OS_TASK_OPT_STK_CHK | OS_TASK_OPT_STK_CLR | OS_TASK_OPT_SAVE_FP);
+		/*控制任务*/
+    OSTaskCreateExt(control_task, 0, &control_stack[CONTROL_STK_SIZE - 1],
+                    CONTROL_TASK_PRIO, CONTROL_TASK_PRIO,
+                    control_stack, CONTROL_STK_SIZE, 0,
+                    OS_TASK_OPT_STK_CHK | OS_TASK_OPT_STK_CLR | OS_TASK_OPT_SAVE_FP);
+		/*报警任务*/
+    OSTaskCreateExt(alarm_task, 0, &alarm_stack[ALARM_STK_SIZE - 1],
+                    ALARM_TASK_PRIO, ALARM_TASK_PRIO,
+                    alarm_stack, ALARM_STK_SIZE, 0,
+                    OS_TASK_OPT_STK_CHK | OS_TASK_OPT_STK_CLR | OS_TASK_OPT_SAVE_FP);
 
     OSSchedUnlock();                    /* 允许系统按优先级调度任务 */
     OSTaskSuspend(START_TASK_PRIO);     /* 启动任务只执行一次，随后挂起 */
@@ -225,14 +187,11 @@ static void start_task(void *arg)
  */
 void uc_os2_demo(void)
 {
-    INT8U err;
-
     OSInit();
-    err = OSTaskCreateExt(start_task, 0, &start_stack[START_STK_SIZE - 1],
-                          START_TASK_PRIO, START_TASK_PRIO,
-                          start_stack, START_STK_SIZE, 0,
-                          OS_TASK_OPT_STK_CHK | OS_TASK_OPT_STK_CLR | OS_TASK_OPT_SAVE_FP);
-    check(err);
+    OSTaskCreateExt(start_task, 0, &start_stack[START_STK_SIZE - 1],
+                    START_TASK_PRIO, START_TASK_PRIO,
+                    start_stack, START_STK_SIZE, 0,
+                    OS_TASK_OPT_STK_CHK | OS_TASK_OPT_STK_CLR | OS_TASK_OPT_SAVE_FP);
 
     OSStart();                          /* 正常启动后由操作系统接管 CPU */
     while (1)

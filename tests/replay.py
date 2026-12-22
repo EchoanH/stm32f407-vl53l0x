@@ -3,7 +3,7 @@ import re, statistics as st, subprocess as sp, tempfile, sys
 import openpyxl
 
 root = Path(__file__).resolve().parents[1]
-source = (root/'User/demo.c').read_text(encoding='gbk')
+source = (root/'User/ranging.c').read_text(encoding='gbk')
 presentation = source[source.index('void present('):source.index('\n}', source.index('static void process_sample(')) + 2]
 tasks = (root/'User/uc-os2_demo.c').read_text(encoding='gbk')
 alarm_code = tasks[tasks.index('static void alarm_task('):tasks.index('\n}', tasks.index('static void alarm_task(')) + 2]
